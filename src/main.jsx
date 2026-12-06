@@ -220,13 +220,15 @@ const router = createBrowserRouter([
 
 const queryClient = new QueryClient()
 
+// The query cache sits outside AuthProvider: the profile is a query, and
+// signing out empties the cache so the next person on this device starts clean.
 ReactDOM.createRoot(document.getElementById('root')).render(
   <ThemeProvider>
-    <AuthProvider>
-      <QueryClientProvider client={queryClient}>
+    <QueryClientProvider client={queryClient}>
+      <AuthProvider>
         <RouterProvider router={router} />
         <Toaster position="top-right" />
-      </QueryClientProvider>
-    </AuthProvider>
+      </AuthProvider>
+    </QueryClientProvider>
   </ThemeProvider>
 )

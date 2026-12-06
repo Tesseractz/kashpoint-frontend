@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { SalesAPI, ProfileAPI } from "../api/client";
+import { SalesAPI } from "../api/client";
+import { profileQueryOptions } from "../context/AuthContext";
 import { salesForDay, cashupSummary, drawerVariance, cashupText } from "../lib/cashup";
 import { openExternalUrl, isCapacitorNative } from "../lib/platform";
 import { Button } from "./ui/Button";
@@ -22,7 +23,7 @@ export default function CashUpDialog({ date, onClose }) {
   const [unknownAsCash, setUnknownAsCash] = useState(true);
 
   const salesQuery = useQuery({ queryKey: ["all-sales"], queryFn: () => SalesAPI.list(), staleTime: 30000 });
-  const profileQuery = useQuery({ queryKey: ["profile"], queryFn: () => ProfileAPI.get(), staleTime: 60000 });
+  const profileQuery = useQuery(profileQueryOptions); // shared with AuthContext
 
   const summary = useMemo(
     () => cashupSummary(salesForDay(salesQuery.data || [], date), { treatUnknownAsCash: unknownAsCash }),

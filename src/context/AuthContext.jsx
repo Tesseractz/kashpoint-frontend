@@ -1,59 +1,65 @@
-import { createContext, useContext, useEffect, useState } from 'react'
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { supabase, recoveryInUrl } from '../lib/supabase'
 import { ProfileAPI } from '../api/client'
 import { readCachedProfile, writeCachedProfile, clearCachedProfile } from '../lib/profileCache'
 
 const AuthContext = createContext(null)
 
+export const PROFILE_QUERY_KEY = ['profile']
+
+// The profile carries the user's role, so it decides the menu: until it
+// arrives an owner sees a cashier's three tabs. It used to be fetched with a
+// 10-second limit that gave up for good, and on Render's free instance the
+// first answer after a sign-up or a quiet spell takes longer than that, so the
+// owner's tabs stayed missing for minutes, until some unrelated auth event
+// asked again. It was also asked for four times at once on every open, which
+// queued the server behind it (measured 2026-12-06).
+//
+// Now it is one query for the whole app (the till and the cash-up share it),
+// and it keeps asking, a little slower each time, until it gets an answer.
+// A rejected login (401/403) is not retried; signing in again fixes that.
+export const profileQueryOptions = {
+  queryKey: PROFILE_QUERY_KEY,
+  queryFn: () => ProfileAPI.get(),
+  staleTime: 60_000,
+  retry: (_failures, error) => {
+    const status = error?.response?.status
+    return status !== 401 && status !== 403
+  },
+  retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 10_000),
+}
+
 export function AuthProvider({ children }) {
+  const queryClient = useQueryClient()
   const [user, setUser] = useState(null)
   const [session, setSession] = useState(null)
   const [loading, setLoading] = useState(true)
-  const [profile, setProfile] = useState(null)
-  const [profileLoading, setProfileLoading] = useState(false)
   // True from the first render when the page was opened from a password
   // recovery link. A recovery link also creates a real session, so without
   // this flag the app cannot tell 'reset your password' apart from a normal
   // sign-in and just drops the user on the dashboard.
   const [passwordRecovery, setPasswordRecovery] = useState(recoveryInUrl)
 
-  const fetchProfile = async (currentSession = null) => {
-    const sessionToUse = currentSession || session
-    if (!sessionToUse?.user) {
-      setProfile(null)
-      setProfileLoading(false)
-      return
-    }
-    try {
-      setProfileLoading(true)
-      console.log('[AuthContext] Fetching profile...')
-      
-      // Add timeout to prevent hanging
-      const timeoutPromise = new Promise((_, reject) => 
-        setTimeout(() => reject(new Error('Profile fetch timeout')), 10000)
-      )
-      
-      const data = await Promise.race([
-        ProfileAPI.get(),
-        timeoutPromise
-      ])
-      
-      console.log('[AuthContext] Profile fetched:', data)
-      setProfile(data)
-      if (sessionToUse.user?.id) writeCachedProfile(sessionToUse.user.id, data)
-    } catch (error) {
-      console.error('[AuthContext] Failed to fetch profile:', error)
-      console.error('[AuthContext] Error details:', {
-        message: error?.message,
-        response: error?.response?.data,
-        status: error?.response?.status
-      })
-      // Don't set profile to null on error - keep previous value if exists
-      // This allows app to work even if profile fetch fails
-    } finally {
-      setProfileLoading(false)
-    }
+  // Whoever was signed in on this tab before. When that changes, everything
+  // the previous person's requests left in the query cache goes with them.
+  const lastUserId = useRef(null)
+  const noteUser = (nextUser) => {
+    const nextId = nextUser?.id ?? null
+    if (lastUserId.current && lastUserId.current !== nextId) queryClient.clear()
+    lastUserId.current = nextId
   }
+
+  const profileQuery = useQuery({ ...profileQueryOptions, enabled: !!user })
+
+  // The role this device last saw for THIS user, so an owner is not shown a
+  // cashier's navigation while the request runs.
+  const remembered = useMemo(() => (user?.id ? readCachedProfile(user.id) : null), [user?.id])
+  const profile = profileQuery.data ?? remembered
+
+  useEffect(() => {
+    if (user?.id && profileQuery.data) writeCachedProfile(user.id, profileQuery.data)
+  }, [user?.id, profileQuery.data])
 
   useEffect(() => {
     const loadSession = async () => {
@@ -65,23 +71,10 @@ export function AuthProvider({ children }) {
         if (error) {
           console.error('[AuthContext] Session error:', error)
         }
+        noteUser(session?.user)
         setSession(session)
         setUser(session?.user ?? null)
-        setLoading(false)  // Always set loading to false, even if profile fetch fails
-        
-        if (session?.user) {
-          console.log('[AuthContext] User found, fetching profile...')
-          // Render with the role this device last saw for THIS user, so an
-          // owner is not shown a cashier's navigation while the request runs.
-          const remembered = readCachedProfile(session.user.id)
-          if (remembered) setProfile(remembered)
-          // Fetch profile in background - don't await, don't block
-          fetchProfile(session).catch(err => {
-            console.error('[AuthContext] Background profile fetch failed:', err)
-          })
-        } else {
-          console.log('[AuthContext] No user in session')
-        }
+        setLoading(false)  // The profile loads on its own (profileQuery), never blocking this
       } catch (error) {
         console.error('[AuthContext] Error loading session:', error)
         setLoading(false)  // Always complete loading
@@ -96,22 +89,10 @@ export function AuthProvider({ children }) {
         // Backstop for the case where the fragment was already gone by the
         // time this module loaded: supabase-js announces recovery itself.
         if (_event === 'PASSWORD_RECOVERY') setPasswordRecovery(true)
+        noteUser(session?.user)
         setSession(session)
         setUser(session?.user ?? null)
-        setLoading(false)  // Always set loading to false
-        if (session?.user) {
-          console.log('[AuthContext] User in state change, fetching profile...')
-          const remembered = readCachedProfile(session.user.id)
-          if (remembered) setProfile(remembered)
-          // Fetch profile in background
-          fetchProfile(session).catch(err => {
-            console.error('[AuthContext] Background profile fetch failed:', err)
-          })
-        } else {
-          console.log('[AuthContext] No user in state change')
-          setProfile(null)
-          setProfileLoading(false)
-        }
+        setLoading(false)
       } catch (error) {
         console.error('[AuthContext] Error in auth state change:', error)
         setLoading(false)
@@ -130,16 +111,18 @@ export function AuthProvider({ children }) {
     setPasswordRecovery(false)
     clearCachedProfile()
     await supabase.auth.signOut()
+    noteUser(null)
+    queryClient.clear()
     setUser(null)
     setSession(null)
-    setProfile(null)
   }
 
   const value = {
     user,
     session,
     loading: loading,  // Don't block on profile loading - profile can load in background
-    profileLoading,  // Expose separately so components can show profile loading state
+    // Still asking (retries included), so PlatformRoute waits instead of refusing.
+    profileLoading: !!user && profileQuery.isFetching,
     profile,
     role: profile?.role || null,
     isAdmin: profile?.role === 'admin',
@@ -151,7 +134,7 @@ export function AuthProvider({ children }) {
     isPlatformOwner: profile?.platform_role === 'owner',
     signOut,
     isAuthenticated: !!user,
-    refreshProfile: fetchProfile,
+    refreshProfile: () => profileQuery.refetch(),
     passwordRecovery,
     endPasswordRecovery,
   }

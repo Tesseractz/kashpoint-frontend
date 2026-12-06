@@ -1,6 +1,33 @@
 Options -MultiViews
 RewriteEngine On
 
+# Compressed copies. The host compresses nothing itself, so the build writes a
+# .gz beside each script and stylesheet in /assets/ (scripts/precompress.mjs)
+# and these rules hand it to any browser that accepts gzip. The main script is
+# ~740 KB as is and about a quarter of that gzipped; uncompressed it took 3 s
+# on the first visit after a release (measured 2026-12-06), far longer on
+# mobile data. Everything sits inside mod_headers: a .gz served without its
+# Content-Encoding header would be garbage to the browser, so without the
+# module nothing is rewritten and the plain files are served as before.
+<IfModule mod_headers.c>
+  RewriteCond %{HTTP:Accept-Encoding} gzip
+  RewriteCond %{REQUEST_URI} ^/assets/
+  RewriteCond %{REQUEST_FILENAME}.gz -s
+  RewriteRule ^(.+)\.(js|css|svg)$ $1.$2.gz [L]
+
+  # Second pass, on the .gz: the type of what is inside, and no re-compression.
+  RewriteRule \.js\.gz$ - [T=application/javascript,E=no-gzip:1]
+  RewriteRule \.css\.gz$ - [T=text/css,E=no-gzip:1]
+  RewriteRule \.svg\.gz$ - [T=image/svg+xml,E=no-gzip:1]
+
+  <FilesMatch "\.(js|css|svg)\.gz$">
+    Header set Content-Encoding gzip
+  </FilesMatch>
+  <FilesMatch "\.(js|css|svg)(\.gz)?$">
+    Header append Vary Accept-Encoding
+  </FilesMatch>
+</IfModule>
+
 # A missing file under /assets/ must 404 rather than fall through to the SPA.
 # Hashed chunks are requested by <script type="module">, and answering a .js
 # request with index.html makes the browser fail with "Failed to fetch
@@ -31,7 +58,8 @@ RewriteRule ^ index.html [L]
 <IfModule mod_headers.c>
   # Everything under /assets/ carries a content hash in its filename, so a
   # changed file is a different URL and the old one can be cached forever.
-  <FilesMatch "\.(js|css|woff2?|png|jpe?g|svg|webp)$">
+  # (The .gz copies of them too.)
+  <FilesMatch "\.(js|css|woff2?|png|jpe?g|svg|webp)(\.gz)?$">
     Header set Cache-Control "public, max-age=31536000, immutable"
   </FilesMatch>
 

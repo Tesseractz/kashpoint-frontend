@@ -1,7 +1,8 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { ProductsAPI, SalesAPI, ReturnsAPI, NotificationsAPI, CustomersAPI, ProfileAPI, BarcodeAPI } from "../api/client";
+import { ProductsAPI, SalesAPI, ReturnsAPI, NotificationsAPI, CustomersAPI, BarcodeAPI } from "../api/client";
+import { profileQueryOptions } from "../context/AuthContext";
 import BarcodeScanner from "../components/BarcodeScanner";
 import ReceiptSlip from "../components/ReceiptSlip";
 import { buildReceipt, receiptText, whatsappUrl } from "../lib/receipt";
@@ -152,11 +153,8 @@ export default function Sell() {
     staleTime: 30000,
   });
 
-  const profileQuery = useQuery({
-    queryKey: ["profile"],
-    queryFn: () => ProfileAPI.get(),
-    staleTime: 60000,
-  });
+  // The same query AuthContext keeps, with its retry rules: one request for both.
+  const profileQuery = useQuery(profileQueryOptions);
 
   // Today's sales — the "recent-sales" key is already invalidated after each
   // sale/sync, so these stats stay live for free.

@@ -25,6 +25,12 @@ import { enrollPushNotifications, isPushSupported } from "../lib/push";
 
 const getTodayUtc = () => new Date().toISOString().slice(0, 10);
 
+// The bell's counts are not what anyone opens the app for, but its requests
+// used to leave together with the page's own and queue on the server ahead of
+// them: opening the till sent ten at once (measured 2026-12-06). They wait
+// this long, or until the bell is opened, whichever comes first.
+export const BELL_START_DELAY_MS = 4000;
+
 function readNotificationPermission() {
   try {
     return typeof Notification !== "undefined" ? Notification.permission : "unsupported";
@@ -40,6 +46,12 @@ export default function NotificationsBell() {
   const [osPushBusy, setOsPushBusy] = useState(false);
   const [notifPerm, setNotifPerm] = useState(readNotificationPermission);
   const dropdownRef = useRef(null);
+  const [warmedUp, setWarmedUp] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setWarmedUp(true), BELL_START_DELAY_MS);
+    return () => clearTimeout(t);
+  }, []);
+  const ready = isOnline && (warmedUp || open);
 
   useEffect(() => {
     const sync = () => setNotifPerm(readNotificationPermission());
@@ -64,14 +76,14 @@ export default function NotificationsBell() {
   const statusQuery = useQuery({
     queryKey: ["notification-status"],
     queryFn: () => NotificationsAPI.status(),
-    enabled: isOnline,
+    enabled: ready,
     staleTime: 30000,
   });
 
   const settingsQuery = useQuery({
     queryKey: ["notification-settings"],
     queryFn: () => NotificationsAPI.getSettings(),
-    enabled: isOnline,
+    enabled: ready,
     staleTime: 30000,
   });
 
@@ -88,7 +100,7 @@ export default function NotificationsBell() {
   const lowStockQuery = useQuery({
     queryKey: ["low-stock-alerts", threshold],
     queryFn: () => AlertsAPI.getLowStock(threshold),
-    enabled: isOnline && canViewLowStock,
+    enabled: ready && canViewLowStock,
     staleTime: 30000,
   });
 
@@ -96,7 +108,7 @@ export default function NotificationsBell() {
   const dailySummaryQuery = useQuery({
     queryKey: ["daily-summary", today],
     queryFn: () => ReportsAPI.get(today),
-    enabled: isOnline,
+    enabled: ready,
     staleTime: 60000,
   });
 
