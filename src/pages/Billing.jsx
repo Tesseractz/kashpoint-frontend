@@ -173,6 +173,11 @@ export default function Billing() {
   const trialEnd = planQuery.data?.trial_end
   const periodEnd = planQuery.data?.current_period_end
   const hasPaystackSubscription = planQuery.data?.has_paystack_subscription
+  // Complimentary Pro from KashPoint staff (admin portal). Nothing is billed
+  // unless a Paystack subscription exists as well, so there is nothing to cancel.
+  const compUntil = planQuery.data?.comp_until
+  const compActive = Boolean(compUntil) && new Date(compUntil) > new Date()
+  const compOnly = compActive && !hasPaystackSubscription
 
   const trialDaysLeft = daysUntil(trialEnd)
   const isTrialing = status === 'trialing' && trialDaysLeft !== null && trialDaysLeft > 0
@@ -307,8 +312,10 @@ export default function Billing() {
     }
     try {
       setCancelLoading(true)
-      await BillingAPI.cancel()
-      toast.success('Subscription canceled')
+      const res = await BillingAPI.cancel()
+      if (res?.nothing_billed) toast.success(res.note || "Nothing to cancel: you're not being charged.")
+      else if (res?.warning) toast(res.warning, { duration: 8000 })
+      else toast.success('Subscription canceled')
       qc.invalidateQueries({ queryKey: ['plan'] })
     } catch (e) {
       toast.error(e?.response?.data?.detail || 'Failed to cancel subscription')
@@ -344,6 +351,13 @@ export default function Billing() {
       return (
         <Badge tone="info" icon={(props) => <Loader2 {...props} className="animate-spin" />}>
           Verifying payment…
+        </Badge>
+      )
+    }
+    if (compOnly) {
+      return (
+        <Badge tone="success" icon={Sparkles} dot>
+          Complimentary
         </Badge>
       )
     }
@@ -482,7 +496,12 @@ export default function Billing() {
                       {currentPlan}
                     </span>
                   </h3>
-                  {isActive && (isTrialing ? trialEnd : periodEnd) && (
+                  {compOnly && (
+                    <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
+                      Free until {formatDate(compUntil)}. Nothing is billed.
+                    </p>
+                  )}
+                  {!compOnly && isActive && (isTrialing ? trialEnd : periodEnd) && (
                     <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
                       {isTrialing ? "Trial ends" : "Next billing date"}:{" "}
                       {formatDate(isTrialing ? trialEnd : periodEnd)}
@@ -516,7 +535,7 @@ export default function Billing() {
                   </Button>
                 )}
 
-                {isActive && !isTrialing && (
+                {isActive && !isTrialing && !compOnly && (
                   <Button
                     variant="ghost"
                     size="sm"

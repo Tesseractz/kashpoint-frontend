@@ -331,3 +331,52 @@ describe('Billing — trial with a card already saved', () => {
     confirmSpy.mockRestore()
   })
 })
+
+describe('Billing — complimentary Pro and what a cancel says', () => {
+  beforeEach(() => {
+    Object.values(BillingAPIMock).forEach((m) => m.mockReset?.())
+    PlanAPIMock.get.mockReset()
+    useAuthMock.mockReturnValue({ user: { email: 'owner@example.com' } })
+    toastFn.mockReset()
+    Object.values(toastMock).forEach((m) => m.mockReset?.())
+    BillingAPIMock.config.mockResolvedValue({ provider: 'paystack' })
+  })
+
+  it('a comped store sees it is free and not billed, with nothing to cancel', async () => {
+    PlanAPIMock.get.mockResolvedValue({
+      plan: 'pro',
+      status: 'canceled',
+      is_active: true,
+      is_on_trial: false,
+      comp_until: new Date(Date.now() + 60 * 24 * 60 * 60 * 1000).toISOString(),
+      has_paystack_subscription: false,
+      limits: {},
+      usage: {},
+    })
+    renderBilling()
+    await waitFor(() => expect(screen.getByText(/Nothing is billed/i)).toBeInTheDocument())
+    expect(screen.getByText(/^Complimentary$/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Cancel Subscription/i })).not.toBeInTheDocument()
+    expect(screen.queryByText(/Next billing date/i)).not.toBeInTheDocument()
+  })
+
+  it("shows the backend's warning instead of a plain success", async () => {
+    PlanAPIMock.get.mockResolvedValue({
+      plan: 'pro',
+      status: 'active',
+      is_active: true,
+      is_on_trial: false,
+      current_period_end: new Date(Date.now() + 20 * 24 * 60 * 60 * 1000).toISOString(),
+      has_paystack_subscription: false,
+      limits: {},
+      usage: {},
+    })
+    BillingAPIMock.cancel.mockResolvedValue({ canceled: true, warning: 'No Paystack subscription identifiers found' })
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    renderBilling()
+    fireEvent.click(await screen.findByRole('button', { name: /Cancel Subscription/i }))
+    await waitFor(() => expect(toastFn).toHaveBeenCalledWith(expect.stringMatching(/No Paystack subscription/), expect.anything()))
+    expect(toastMock.success).not.toHaveBeenCalled()
+    confirmSpy.mockRestore()
+  })
+})
