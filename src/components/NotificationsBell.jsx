@@ -106,7 +106,8 @@ export default function NotificationsBell() {
 
   const today = getTodayUtc();
   const dailySummaryQuery = useQuery({
-    queryKey: ["daily-summary", today],
+    // Same key as the Dashboard's report for today: one request serves both.
+    queryKey: ["reports", today],
     queryFn: () => ReportsAPI.get(today),
     enabled: ready,
     staleTime: 60000,

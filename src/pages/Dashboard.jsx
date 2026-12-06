@@ -423,7 +423,9 @@ export default function Dashboard() {
   });
 
   const lowStockQuery = useQuery({
-    queryKey: ["low-stock-dash"],
+    // The notifications bell asks the same question (at the default threshold)
+    // under this key; sharing it saves a request on every Dashboard open.
+    queryKey: ["low-stock-alerts", 10],
     queryFn: () => AlertsAPI.getLowStock(10),
     staleTime: 120000,
     retry: false,

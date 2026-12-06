@@ -14,7 +14,10 @@ RewriteEngine On
 # only the `gzip` condition nothing was ever rewritten (2026-12-06). Every
 # browser accepts gzip, and these files are only ever fetched by the app's own
 # page, so a request with no Accept-Encoding at all gets the .gz too; one that
-# names encodings without gzip still gets the plain file.
+# names encodings without gzip still gets the plain file. That nginx also
+# caches each file once per Accept-Encoding value it has seen: when testing a
+# change here, use a header value nobody has sent before, or the answer may be
+# a copy cached under the old rules.
 <IfModule mod_headers.c>
   RewriteCond %{HTTP:Accept-Encoding} gzip [OR]
   RewriteCond %{HTTP:Accept-Encoding} ^$
