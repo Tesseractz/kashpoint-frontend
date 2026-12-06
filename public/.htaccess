@@ -9,8 +9,15 @@ RewriteEngine On
 # mobile data. Everything sits inside mod_headers: a .gz served without its
 # Content-Encoding header would be garbage to the browser, so without the
 # module nothing is rewritten and the plain files are served as before.
+#
+# The nginx in front of this Apache does not pass Accept-Encoding on: with
+# only the `gzip` condition nothing was ever rewritten (2026-12-06). Every
+# browser accepts gzip, and these files are only ever fetched by the app's own
+# page, so a request with no Accept-Encoding at all gets the .gz too; one that
+# names encodings without gzip still gets the plain file.
 <IfModule mod_headers.c>
-  RewriteCond %{HTTP:Accept-Encoding} gzip
+  RewriteCond %{HTTP:Accept-Encoding} gzip [OR]
+  RewriteCond %{HTTP:Accept-Encoding} ^$
   RewriteCond %{REQUEST_URI} ^/assets/
   RewriteCond %{REQUEST_FILENAME}.gz -s
   RewriteRule ^(.+)\.(js|css|svg)$ $1.$2.gz [L]
